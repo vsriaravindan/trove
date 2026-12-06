@@ -51,3 +51,7 @@ app.*.map.json
 android/key.properties
 android/*.jks
 dist/
+
+# Build output — never commit binaries (the existing release/ dir is a known
+# problem: a 88 MB APK in git blocks pushes above GitHub's 100 MB limit).
+/relay/__pycache__/
