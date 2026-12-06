@@ -195,13 +195,15 @@ class _SettingsViewState extends State<SettingsView> {
                   leading: const Icon(Icons.cleaning_services_outlined),
                   title: const Text('Remove unreferenced files'),
                   subtitle: const Text('Deletes attachment bytes nothing points to any more.'),
-                  onTap: _cleanOrphans,
+                  onTap: _busy ? null : _cleanOrphans,
+                  trailing: _busy ? const _TileSpinner() : null,
                 ),
                 ListTile(
                   leading: const Icon(Icons.backup_outlined),
                   title: const Text('Export a backup'),
                   subtitle: Text(_lastBackupLabel()),
-                  onTap: _exportBackup,
+                  onTap: _busy ? null : _exportBackup,
+                  trailing: _busy ? const _TileSpinner() : null,
                 ),
               ],
             ),
@@ -551,3 +553,18 @@ Future<void> openSettings(BuildContext context, TroveController controller) {
 
 /// Exposed for the database import path later; keeps the dependency explicit.
 const int troveSchemaVersion = VaultDb.schemaVersion;
+
+/// Shown while a long maintenance action runs, so the row cannot be tapped
+/// twice and the user can see that something is happening.
+class _TileSpinner extends StatelessWidget {
+  const _TileSpinner();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+  }
+}
