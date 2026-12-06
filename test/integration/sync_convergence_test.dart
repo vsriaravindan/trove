@@ -65,7 +65,9 @@ Future<Device> makeDevice({
   final Directory root = Directory('${parent.path}/$name')..createSync(recursive: true);
   final MemorySecretStore store = MemorySecretStore();
   await store.write(
-    VaultIdentity.storageKey,
+    // The engine scopes the stored identity by vault path, so the seeding must
+    // use the same key the engine will look up.
+    identityStorageKey(root.path),
     jsonEncode(VaultIdentity(
       vaultId: vaultId,
       vaultKey: vaultKey,
