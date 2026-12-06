@@ -57,6 +57,17 @@ class SyncSession {
 
   String get peerDeviceId => channel.remote.deviceId;
 
+  /// `host:port` the peer can be reached on, from what it told us in the
+  /// handshake. Null when the peer is an older build that does not send a port.
+  String? _dialBackAddress() {
+    final int port = channel.remote.listenPort;
+    final String? host = channel.remoteHost;
+    if (port <= 0 || host == null || host.isEmpty) {
+      return null;
+    }
+    return '$host:$port';
+  }
+
   bool _closed = false;
   bool _pushing = false;
   bool _pushPending = false;
@@ -91,7 +102,9 @@ class SyncSession {
       deviceId: peerDeviceId,
       name: channel.remote.deviceName,
       platform: channel.remote.platform,
-      lastAddress: null,
+      // Remember where this peer lives so either side can dial back without
+      // waiting for the other to reconnect (tether/Wi-Fi addresses change).
+      lastAddress: _dialBackAddress(),
     );
     db.touchDevice(peerDeviceId);
 

@@ -124,6 +124,15 @@ class SecureChannel {
   /// Peer identity, available after a successful handshake.
   final RemoteHello remote;
 
+  /// Address the peer connected from, so we can dial it back next time.
+  String? get remoteHost {
+    try {
+      return _socket.remoteAddress.address;
+    } catch (_) {
+      return null;
+    }
+  }
+
   final Completer<void> _closed = Completer<void>();
   Future<void> _sendChain = Future<void>.value();
   bool _isClosed = false;
@@ -333,6 +342,7 @@ class SecureChannel {
       platform: (json['os'] as String?) ?? 'unknown',
       ephemeral: eph,
       nonce: (json['nonce'] as String?) ?? '',
+      listenPort: (json['p'] as num?)?.toInt() ?? 0,
     );
   }
 

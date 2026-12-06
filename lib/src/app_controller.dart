@@ -195,10 +195,14 @@ class TroveController extends ChangeNotifier {
     // Write the identity before opening so the engine finds it.
     final VaultIdentity identity = parsed.identityFor(deviceId: _newDeviceId());
     await secrets.write(identityStorageKey(paths.vaultRoot.path), jsonEncode(identity.toJson()));
+    // Keep *every* address the other device advertised, not just the first.
+    // A laptop usually has several (Wi-Fi, USB tether, Tailscale) on different
+    // subnets, and only one of them is reachable from this phone; picking the
+    // first one is what made pairing silently fail before.
     final List<String> peers = <String>{
       ...settings.manualPeers,
-      '${parsed.addresses.isEmpty ? '' : parsed.addresses.first}:${parsed.port}',
-    }.where((String e) => !e.startsWith(':')).toList();
+      for (final String address in parsed.addresses) _endpoint(address, parsed.port),
+    }.where((String e) => e.trim().isNotEmpty && !e.startsWith(':')).toList();
     await settings.setManualPeers(peers);
     final VaultEngine opened = await VaultEngine.open(
       root: paths.vaultRoot,
@@ -211,6 +215,18 @@ class TroveController extends ChangeNotifier {
     _attach(opened);
     state.value = AppState(engine: opened, loading: false);
     notifyListeners();
+  }
+
+  /// Normalise an advertised address into `host:port`, leaving an address that
+  /// already carries its own port alone (Tailscale names and manual peers do).
+  static String _endpoint(String address, int fallbackPort) {
+    final String trimmed = address.trim();
+    if (trimmed.isEmpty) {
+      return '';
+    }
+    final int colon = trimmed.lastIndexOf(':');
+    final bool hasPort = colon > 0 && colon < trimmed.length - 1 && int.tryParse(trimmed.substring(colon + 1)) != null;
+    return hasPort ? trimmed : '$trimmed:$fallbackPort';
   }
 
   String _newDeviceId() => uuidv7();

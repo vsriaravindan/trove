@@ -100,12 +100,22 @@ class HandshakeException implements Exception {
 
 /// Identity we announce during the handshake.
 class LocalHello {
-  const LocalHello({required this.deviceId, required this.deviceName, required this.platform, required this.vaultTag});
+  const LocalHello({
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.vaultTag,
+    this.listenPort = 0,
+  });
 
   final String deviceId;
   final String deviceName;
   final String platform;
   final String vaultTag;
+
+  /// Port this device accepts sync connections on, so the peer can dial back
+  /// later even after the outbound socket is gone.
+  final int listenPort;
 
   Map<String, dynamic> toJson(String ephemeralPublic, String nonce) => <String, dynamic>{
         'v': Protocol.version,
@@ -113,6 +123,7 @@ class LocalHello {
         'name': deviceName,
         'os': platform,
         'tag': vaultTag,
+        'p': listenPort,
         'eph': ephemeralPublic,
         'nonce': nonce,
       };
@@ -120,11 +131,21 @@ class LocalHello {
 
 /// What we learned about the peer during the handshake.
 class RemoteHello {
-  const RemoteHello({required this.deviceId, required this.deviceName, required this.platform, required this.ephemeral, required this.nonce});
+  const RemoteHello({
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.ephemeral,
+    required this.nonce,
+    this.listenPort = 0,
+  });
 
   final String deviceId;
   final String deviceName;
   final String platform;
   final String ephemeral;
   final String nonce;
+
+  /// Port the peer listens on, or 0 when it is an older build that omits it.
+  final int listenPort;
 }

@@ -135,7 +135,15 @@ class DiscoveryService {
         }),
       );
       final Uint8List beacon = Uint8List.fromList(<int>[...ascii.encode('TRV1'), ...sealed]);
-      socket.send(beacon, InternetAddress('255.255.255.255'), Protocol.discoveryPort);
+      // The limited broadcast only leaves through one interface, so a laptop
+      // that is on Wi-Fi *and* USB-tethering would never be seen on the second
+      // network. Send to every interface's /24 subnet broadcast as well.
+      final Set<String> targets = <String>{'255.255.255.255', ...await _subnetBroadcasts()};
+      for (final String target in targets) {
+        try {
+          socket.send(beacon, InternetAddress(target), Protocol.discoveryPort);
+        } catch (_) {}
+      }
       // Also send to known peer addresses so discovery still works on networks
       // that drop broadcast traffic but allow unicast.
       for (final DiscoveredPeer peer in _peers.values) {
@@ -144,6 +152,39 @@ class DiscoveryService {
         } catch (_) {}
       }
     } catch (_) {}
+  }
+
+  List<String> _broadcastCache = const <String>[];
+  DateTime _broadcastCacheAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// /24 broadcast addresses for each IPv4 interface. Dart does not expose the
+  /// netmask, so this assumes the very common /24 home-network case; anything
+  /// else is still covered by the limited broadcast and by manual peers.
+  Future<List<String>> _subnetBroadcasts() async {
+    final DateTime now = DateTime.now();
+    if (now.difference(_broadcastCacheAt) < const Duration(seconds: 30)) {
+      return _broadcastCache;
+    }
+    final List<String> out = <String>[];
+    try {
+      for (final NetworkInterface iface in await NetworkInterface.list(
+        includeLoopback: false,
+        type: InternetAddressType.IPv4,
+      )) {
+        for (final InternetAddress addr in iface.addresses) {
+          if (addr.isLoopback || addr.address.startsWith('169.254.')) {
+            continue;
+          }
+          final List<String> parts = addr.address.split('.');
+          if (parts.length == 4) {
+            out.add('${parts[0]}.${parts[1]}.${parts[2]}.255');
+          }
+        }
+      }
+    } catch (_) {}
+    _broadcastCache = out;
+    _broadcastCacheAt = now;
+    return out;
   }
 
   Future<void> _onEvent(RawSocketEvent event) async {

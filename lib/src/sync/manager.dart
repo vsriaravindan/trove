@@ -191,7 +191,7 @@ class SyncManager {
       final SecureChannel channel = await SecureChannel.accept(
         socket: socket,
         crypto: crypto,
-        me: LocalHello(deviceId: deviceId, deviceName: deviceName, platform: platform, vaultTag: crypto.publicTag),
+        me: LocalHello(deviceId: deviceId, deviceName: deviceName, platform: platform, vaultTag: crypto.publicTag, listenPort: _config.listenPort),
       );
       await _register(channel, outbound: false, endpoint: socket.remoteAddress.address);
     } catch (_) {
@@ -359,7 +359,7 @@ class SyncManager {
         host: host,
         port: port,
         crypto: crypto,
-        me: LocalHello(deviceId: deviceId, deviceName: deviceName, platform: platform, vaultTag: crypto.publicTag),
+        me: LocalHello(deviceId: deviceId, deviceName: deviceName, platform: platform, vaultTag: crypto.publicTag, listenPort: _config.listenPort),
       );
       if (expectDeviceId != null && channel.remote.deviceId != expectDeviceId) {
         // Someone else's vault answered on that address.

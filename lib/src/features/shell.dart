@@ -89,11 +89,23 @@ class _HomeShellState extends State<HomeShell> {
         },
       );
     }
-    return ChatView(
-      key: ValueKey<String>(open),
-      controller: controller,
-      collectionId: open,
-      onBack: () => setState(() => _mobileCollectionId = null),
+    // Android's back gesture must return to the collection list, not leave the
+    // app: on phones the chat is a pane of this shell, not a Navigator route, so
+    // without this the system pop went straight to the root and exited.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) {
+          return;
+        }
+        setState(() => _mobileCollectionId = null);
+      },
+      child: ChatView(
+        key: ValueKey<String>(open),
+        controller: controller,
+        collectionId: open,
+        onBack: () => setState(() => _mobileCollectionId = null),
+      ),
     );
   }
 }
