@@ -23,7 +23,11 @@ cp -r build/linux/x64/release/bundle/* "$PREFIX/lib/trove/"
 ln -sfn "$PREFIX/lib/trove/trove" "$BIN/trove-gui"
 
 if [ -x build/cli/linux_x64/bundle/bin/trove ]; then
-  ln -sfn "$PWD/build/cli/linux_x64/bundle/bin/trove" "$BIN/trove"
+  # Copy the whole CLI bundle (it needs lib/libsqlite3.so next to it), rather
+  # than symlinking into the build tree where a `flutter clean` would break it.
+  rm -rf "$PREFIX/lib/trove-cli"
+  cp -r build/cli/linux_x64/bundle "$PREFIX/lib/trove-cli"
+  ln -sfn "$PREFIX/lib/trove-cli/bin/trove" "$BIN/trove"
   echo "  CLI:  $BIN/trove"
 else
   echo "  (CLI not built — run: dart build cli)"

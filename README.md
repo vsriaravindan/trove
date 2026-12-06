@@ -12,6 +12,13 @@ Three apps, one codebase:
 | **Windows** | `trove-windows-x64.zip` and `Trove-Setup-x.y.z.exe` |
 | **Android** | one universal `trove-universal-*.apk` (arm64 + armv7 + x86_64) |
 
+![Trove on the desktop](docs/screenshots/02-desktop-capture.png)
+
+<p align="center">
+  <img src="docs/screenshots/01-welcome.png" width="49%" alt="Welcome screen" />
+  <img src="docs/screenshots/03-mobile-chat.png" width="36%" alt="Chat thread" />
+</p>
+
 ---
 
 ## Why it exists
