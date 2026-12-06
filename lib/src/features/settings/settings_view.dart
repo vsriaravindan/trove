@@ -264,6 +264,16 @@ class _SettingsViewState extends State<SettingsView> {
                   title: const Text('Vault key storage'),
                   subtitle: Text(controller.secrets.description),
                 ),
+                const ListTile(
+                  leading: Icon(Icons.person_outline_rounded),
+                  title: Text('Built by'),
+                  subtitle: Text('Sri Aravindan'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.code_rounded),
+                  title: Text('Source'),
+                  subtitle: Text('github.com/vsriaravindan/trove', style: TextStyle(fontSize: 12)),
+                ),
               ],
             ),
           ),

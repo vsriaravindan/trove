@@ -146,10 +146,28 @@ jobs:
         run: flutter build apk --release --target-platform android-arm,android-arm64,android-x64
       - name: Name it after the version
         run: cp build/app/outputs/flutter-apk/app-release.apk "trove-universal-$(date +%Y%m%d).apk"
+      - name: Per-architecture APKs (much smaller downloads)
+        # The universal APK carries three architectures, so it is ~90 MB. Most
+        # phones only need arm64; a smaller file is far less likely to arrive
+        # truncated over a slow connection.
+        run: |
+          flutter build apk --release --split-per-abi
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            case "$f" in
+              *arm64-v8a*)   cp "$f" "trove-arm64-$(date +%Y%m%d).apk" ;;
+              *armeabi-v7a*) cp "$f" "trove-armv7-$(date +%Y%m%d).apk" ;;
+              *x86_64*)      cp "$f" "trove-x86_64-$(date +%Y%m%d).apk" ;;
+            esac
+          done
+          ls -lh trove-*.apk
+      - name: Checksums so a download can be verified
+        run: sha256sum trove-*.apk > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt
       - uses: actions/upload-artifact@v4
         with:
           name: trove-android
-          path: trove-universal-*.apk
+          path: |
+            trove-*.apk
+            SHA256SUMS-android.txt
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
