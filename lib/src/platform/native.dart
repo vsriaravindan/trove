@@ -27,7 +27,7 @@ class Native {
     }
     return _shareStream ??= _shareChannel
         .receiveBroadcastStream()
-        .map((Object? event) => SharedPayload.fromMap(event))
+        .map(SharedPayload.fromMap)
         .where((SharedPayload payload) => payload.isEmpty == false);
   }
 

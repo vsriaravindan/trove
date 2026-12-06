@@ -74,35 +74,47 @@ class DesktopIpc {
   void _handle(Socket socket) {
     _clients.add(socket);
     final BytesBuilder buffer = BytesBuilder(copy: false);
-    socket.listen(
-      (Uint8List data) {
-        buffer.add(data);
-        if (buffer.length > 1 << 20) {
-          socket.destroy();
-        }
-      },
-      onDone: () {
-        _clients.remove(socket);
-        try {
-          final String raw = utf8.decode(buffer.takeBytes());
-          if (raw.trim().isEmpty) {
-            return;
-          }
-          final Object? decoded = jsonDecode(raw.trim());
+    bool handled = false;
+    Timer? settle;
+
+    void dispatch() {
+      if (handled) {
+        return;
+      }
+      handled = true;
+      settle?.cancel();
+      _clients.remove(socket);
+      try {
+        final String raw = utf8.decode(buffer.takeBytes()).trim();
+        if (raw.isNotEmpty) {
+          final Object? decoded = jsonDecode(raw);
           if (decoded is Map) {
             final String command = (decoded['cmd'] as String?) ?? 'show';
             final Object? args = decoded['args'];
             onCommand?.call(command, args is Map ? Map<String, dynamic>.from(args) : <String, dynamic>{});
           }
-        } catch (_) {}
-        try {
-          socket.destroy();
-        } catch (_) {}
-        _closeClients();
+        }
+      } catch (_) {}
+      try {
+        socket.destroy();
+      } catch (_) {}
+    }
+
+    socket.listen(
+      (Uint8List data) {
+        buffer.add(data);
+        if (buffer.length > 1 << 20) {
+          dispatch();
+          return;
+        }
+        // The peer sends one small JSON message and goes away. Do not depend on
+        // seeing EOF before acting: some clients half-close in ways that only
+        // arrive much later, which left `trove capture` hanging.
+        settle?.cancel();
+        settle = Timer(const Duration(milliseconds: 40), dispatch);
       },
-      onError: (Object _) {
-        _clients.remove(socket);
-      },
+      onDone: dispatch,
+      onError: (Object _) => dispatch(),
       cancelOnError: false,
     );
   }
@@ -126,7 +138,7 @@ class DesktopIpc {
         final Socket socket = await Socket.connect(InternetAddress.loopbackIPv4, _ipcPort(), timeout: const Duration(milliseconds: 600));
         socket.add(utf8.encode(payload));
         await socket.flush();
-        await socket.close();
+        socket.destroy();
         return true;
       }
       final String path = '${_runtimeDir()}/$_socketName';
@@ -137,7 +149,7 @@ class DesktopIpc {
       );
       socket.add(utf8.encode(payload));
       await socket.flush();
-      await socket.close();
+      socket.destroy();
       return true;
     } catch (_) {
       return false;

@@ -237,7 +237,7 @@ class ComposerState extends State<Composer> {
             _CircleButton(
               icon: Icons.add_rounded,
               tooltip: 'Attach',
-              onTap: _sending ? null : () => _showAttachMenu(),
+              onTap: _sending ? null : _showAttachMenu,
             ),
             const SizedBox(width: 6),
             Expanded(

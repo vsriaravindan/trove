@@ -24,7 +24,6 @@ dependencies:
   qr_flutter: ^4.1.0
   sqlite3: ^3.9.2
   url_launcher: ^6.3.3
-  video_player: ^2.14.1
   window_manager: ^0.7.2
 
 dev_dependencies:

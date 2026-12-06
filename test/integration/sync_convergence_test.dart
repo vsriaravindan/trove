@@ -4,7 +4,6 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:trove/src/core/crypto.dart';
 import 'package:trove/src/core/db.dart';
 import 'package:trove/src/core/engine.dart';
 import 'package:trove/src/core/ids.dart';

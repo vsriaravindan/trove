@@ -87,15 +87,35 @@ class TroveController extends ChangeNotifier {
       secrets = secretsOverride ?? await _buildSecretStore();
       _settingsSub = null;
       settings.revision.addListener(_onSettingsChanged);
-      await _openExisting();
-    } catch (e) {
-      state.value = AppState(loading: false, error: '$e');
+      final VaultEngine? restored = await _openExisting();
+      _wireAndroid();
+      // NOTE: take the result directly. Reading `engine` here would read the
+      // state that has not been assigned yet, which silently left a restored
+      // vault stuck on the onboarding screen.
+      state.value = AppState(engine: restored, loading: false);
       notifyListeners();
       return;
+    } catch (e, st) {
+      state.value = AppState(loading: false, error: '$e');
+      await _logBootIssue('boot failed: $e\n$st');
+      notifyListeners();
     }
-    _wireAndroid();
-    state.value = AppState(engine: engine, loading: false);
-    notifyListeners();
+  }
+
+  /// Append a boot/open failure to `boot.log` next to the vault. Silent
+  /// fallbacks are convenient for the user and terrible for debugging; this
+  /// keeps the app honest about what went wrong.
+  Future<void> _logBootIssue(String message) async {
+    try {
+      final Directory dir = paths.support;
+      await dir.create(recursive: true);
+      final File file = File('${dir.path}/boot.log');
+      await file.writeAsString(
+        '[${DateTime.now().toIso8601String()}] $message\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {}
   }
 
   Future<SecretStore> _buildSecretStore() async {
@@ -115,14 +135,14 @@ class TroveController extends ChangeNotifier {
     return resolveSecretStore(fallbackDir: paths.secretDir, storageKey: key);
   }
 
-  Future<void> _openExisting() async {
+  Future<VaultEngine?> _openExisting() async {
     try {
       if (!await File('${paths.vaultRoot.path}/vault.db').exists()) {
         // No database yet: only open when an identity already exists for a
         // vault that was created but never written to.
         final String? raw = await secrets.read(identityStorageKey(paths.vaultRoot.path));
         if (raw == null) {
-          return;
+          return null;
         }
       }
       final VaultEngine opened = await VaultEngine.open(
@@ -133,11 +153,16 @@ class TroveController extends ChangeNotifier {
         createIfMissing: false,
       );
       _attach(opened);
+      return opened;
     } on VaultTooNewException catch (e) {
       state.value = AppState(loading: false, error: e.toString());
-    } catch (_) {
+      await _logBootIssue('vault too new: $e');
+      return null;
+    } catch (e, st) {
       // Corrupt or mismatched identity: leave the user at the welcome screen
-      // rather than replacing data behind their back.
+      // rather than replacing data behind their back, but record why.
+      await _logBootIssue('open failed: $e\n$st');
+      return null;
     }
   }
 

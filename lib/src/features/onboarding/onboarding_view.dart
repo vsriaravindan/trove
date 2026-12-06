@@ -327,7 +327,7 @@ class _OnboardingViewState extends State<OnboardingView> {
           SizedBox(
             height: 52,
             child: OutlinedButton.icon(
-              onPressed: _busy ? null : () => _joinVault(),
+              onPressed: _busy ? null : _joinVault,
               icon: const Icon(Icons.qr_code_2_rounded, size: 19),
               label: const Text('Join an existing vault'),
             ),

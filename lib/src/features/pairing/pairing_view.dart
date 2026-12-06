@@ -6,8 +6,6 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app_controller.dart';
 import '../../core/pairing.dart';
 import '../../platform/native.dart';
-import '../../ui/theme.dart';
-import '../../ui/widgets/common.dart';
 
 /// Device pairing.
 ///

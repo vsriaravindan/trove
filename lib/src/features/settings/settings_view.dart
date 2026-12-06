@@ -10,7 +10,6 @@ import '../../core/db.dart';
 import '../../core/media.dart';
 import '../../core/models.dart';
 import '../../platform/native.dart';
-import '../../ui/theme.dart';
 import '../../ui/widgets/common.dart';
 import '../pairing/pairing_view.dart';
 
@@ -230,10 +229,10 @@ class _SettingsViewState extends State<SettingsView> {
                     },
                   ),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.enhanced_encryption_outlined),
-                  title: const Text('How this vault is protected'),
-                  subtitle: const Text(
+                const ListTile(
+                  leading: Icon(Icons.enhanced_encryption_outlined),
+                  title: Text('How this vault is protected'),
+                  subtitle: Text(
                     'Messages live in a local database (protect the disk with full-disk encryption). '
                     'Files are sealed with a key derived from your vault key. Transfers are end-to-end encrypted '
                     'between devices — no server exists to read them.',

@@ -6,9 +6,9 @@ import '../../app_controller.dart';
 import '../../core/media.dart';
 import '../../core/models.dart';
 import '../../ui/theme.dart';
+import '../../ui/widgets/common.dart';
 import '../search/search_view.dart';
 import '../settings/settings_view.dart';
-import '../../ui/widgets/common.dart';
 
 /// The "chat list": one row per collection, with the last thing you put in it.
 /// This is the screen that has to open instantly, so it does no network work at
@@ -100,7 +100,7 @@ class _CollectionsViewState extends State<CollectionsView> {
         return true;
       }
       final TroveItem? last = _lastItems[c.id];
-      return (last?.previewText.toLowerCase().contains(q)) ?? false;
+      return last?.previewText.toLowerCase().contains(q) ?? false;
     }).toList();
   }
 

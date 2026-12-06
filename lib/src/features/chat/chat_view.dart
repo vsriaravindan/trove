@@ -84,7 +84,7 @@ class _ChatViewState extends State<ChatView> {
       return;
     }
     if (payload.files.isNotEmpty) {
-      final List<XFile> files = payload.files.map((String path) => XFile(path)).toList();
+      final List<XFile> files = payload.files.map(XFile.new).toList();
       _composerKey.currentState?.acceptDroppedFiles(files);
       return;
     }

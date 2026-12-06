@@ -101,15 +101,15 @@ class _MessageTileState extends State<MessageTile> {
         padding: EdgeInsets.fromLTRB(media.isEmpty && videos.isEmpty ? 14 : 0, media.isEmpty && videos.isEmpty ? 10 : 0, 0, 0),
         decoration: BoxDecoration(
           gradient: TroveTheme.bubbleGradient(Theme.of(context).brightness),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(TroveTheme.radiusBubble),
-            topRight: const Radius.circular(TroveTheme.radiusBubble),
-            bottomLeft: const Radius.circular(TroveTheme.radiusBubble),
-            bottomRight: const Radius.circular(TroveTheme.radiusBubble * 0.35),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(TroveTheme.radiusBubble),
+            topRight: Radius.circular(TroveTheme.radiusBubble),
+            bottomLeft: Radius.circular(TroveTheme.radiusBubble),
+            bottomRight: Radius.circular(TroveTheme.radiusBubble * 0.35),
           ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: (TroveTheme.bubbleGradient(Theme.of(context).brightness).colors.first).withValues(alpha: widget.highlighted ? 0.55 : 0.22),
+              color: TroveTheme.bubbleGradient(Theme.of(context).brightness).colors.first.withValues(alpha: widget.highlighted ? 0.55 : 0.22),
               blurRadius: widget.highlighted ? 26 : 14,
               offset: const Offset(0, 6),
             ),

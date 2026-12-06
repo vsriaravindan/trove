@@ -67,7 +67,7 @@ class ThumbCache {
       }
       // Only decode when the source is small enough to be a photo; videos and
       // huge files fall back to their type tile.
-      final int size = 0;
+      const int size = 0;
       final Uint8List bytes = await blobs.readBytes(hash, maxBytes: 96 * 1024 * 1024);
       if (bytes.length <= size) {
         return null;

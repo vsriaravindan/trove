@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app_controller.dart';
 import '../../core/models.dart';
-import '../../ui/theme.dart';
 import '../../ui/widgets/common.dart';
 
 /// A single-field capture sheet, opened from the global keybinding, the tray
