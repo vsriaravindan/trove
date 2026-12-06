@@ -50,3 +50,4 @@ app.*.map.json
 # Android release signing material — never commit
 android/key.properties
 android/*.jks
+dist/
