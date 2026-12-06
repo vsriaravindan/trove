@@ -30,11 +30,9 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-        // Keep the APK a single universal build: one file that installs on any
-        // phone (arm64, armv7 and x86_64 tablets included).
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        }
+        // No explicit abiFilters: they conflict with `--split-per-abi`
+        // ("ndk abiFilters cannot be present when splits are enabled").
+        // Flutter's --target-platform / --split-per-abi choose the ABIs.
     }
 
     signingConfigs {
