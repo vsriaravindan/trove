@@ -187,4 +187,5 @@ jobs:
             dist/**/*.zip
             dist/**/*.exe
             dist/**/*.apk
+            dist/**/SHA256SUMS*.txt
           generate_release_notes: true
