@@ -417,7 +417,7 @@ class DeviceInfo {
     return DeviceInfo(
       id: id,
       name: name ?? this.name,
-      platform: platform ?? this.platform,
+      platform: platform,
       createdAt: createdAt,
       lastSeenAt: lastSeenAt ?? this.lastSeenAt,
       isSelf: isSelf ?? this.isSelf,
@@ -440,6 +440,7 @@ class TransferProgress {
   final int done;
   final int total;
   final String direction;
+  final bool failed;
 
   double get fraction => total <= 0 ? 0 : (done / total).clamp(0, 1);
 }
@@ -513,7 +514,7 @@ class PeerStatus {
     return PeerStatus(
       deviceId: deviceId,
       name: name ?? this.name,
-      platform: platform ?? this.platform,
+      platform: platform,
       connected: connected ?? this.connected,
       address: address ?? this.address,
       lastSyncAt: lastSyncAt ?? this.lastSyncAt,

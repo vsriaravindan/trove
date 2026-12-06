@@ -141,14 +141,10 @@ class BlobStore {
     }
   }
 
-  Stream<Uint8List> openRead(String hash) {
+  Stream<Uint8List> openRead(String hash) async* {
     _safeHash(hash);
-    final File file = fileFor(hash);
-    return Stream<Uint8List>.fromFuture(_crypto.blobCipher(hash).then((BlobCipher cipher) => _streamFile(file, cipher)));
-  }
-
-  Stream<Uint8List> _streamFile(File file, BlobCipher cipher) {
-    return decryptBlobStream(file, cipher);
+    final BlobCipher cipher = await _crypto.blobCipher(hash);
+    yield* decryptBlobStream(fileFor(hash), cipher);
   }
 
   Future<Uint8List> readBytes(String hash, {int maxBytes = 512 * 1024 * 1024}) async {
@@ -171,6 +167,28 @@ class BlobStore {
     final File out = File('${dir.path}/$safeName');
     await out.writeAsBytes(bytes, flush: true);
     return out;
+  }
+
+  /// Allocate a scratch file for an incoming transfer.
+  Future<File> newIncomingTempFile(String hash) async {
+    _safeHash(hash);
+    await _tmpRoot.create(recursive: true);
+    return File('${_tmpRoot.path}/in-$hash-${DateTime.now().microsecondsSinceEpoch}.part');
+  }
+
+  /// Publish a fully transferred raw blob (ciphertext copied verbatim from a
+  /// peer) at its final content-addressed path.
+  Future<void> installRawBlob(File temp, String hash) async {
+    _safeHash(hash);
+    final File target = fileFor(hash);
+    await target.parent.create(recursive: true);
+    if (await target.exists()) {
+      try {
+        await temp.delete();
+      } catch (_) {}
+      return;
+    }
+    await temp.rename(target.path);
   }
 
   Future<void> delete(String hash) async {

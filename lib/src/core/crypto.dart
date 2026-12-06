@@ -60,7 +60,7 @@ bool constantTimeEquals(List<int> a, List<int> b) {
 }
 
 final Chacha20 _chacha = Chacha20.poly1305Aead();
-final Aead _aead = _chacha;
+final Cipher _aead = _chacha;
 
 Future<Uint8List> hkdfDerive({
   required List<int> ikm,
@@ -92,7 +92,7 @@ Future<Uint8List> aeadSeal({
     plain,
     secretKey: SecretKey(key),
     nonce: nonce,
-    aad: aad,
+    aad: aad ?? const <int>[],
   );
   return Uint8List.fromList([...box.nonce, ...box.cipherText, ...box.mac.bytes]);
 }
@@ -100,16 +100,24 @@ Future<Uint8List> aeadSeal({
 Future<Uint8List> aeadOpen({
   required Uint8List key,
   required Uint8List nonce,
-  required List<int> sealed,
+  required Uint8List sealed,
   List<int>? aad,
 }) async {
-  if (sealed.length < 16) {
+  if (sealed.length < aeadNonceLength + 16) {
     throw const FormatException('truncated ciphertext');
   }
-  final Uint8List cipher = Uint8List.sublistView(sealed, 0, sealed.length - 16);
+  final Uint8List actualNonce = Uint8List.sublistView(sealed, 0, aeadNonceLength);
+  // The caller always knows which nonce it expects (chunk index / frame
+  // counter). Comparing it against the one carried on the wire rejects a
+  // tampered nonce, a replayed frame and an out-of-order chunk, none of which
+  // the AEAD tag alone would catch.
+  if (!constantTimeEquals(actualNonce, nonce)) {
+    throw const FormatException('nonce mismatch');
+  }
+  final Uint8List cipher = Uint8List.sublistView(sealed, aeadNonceLength, sealed.length - 16);
   final Uint8List mac = Uint8List.sublistView(sealed, sealed.length - 16);
-  final SecretBox box = SecretBox(cipher, nonce: nonce, mac: Mac(mac));
-  return Uint8List.fromList(await _aead.decrypt(box, secretKey: SecretKey(key), aad: aad));
+  final SecretBox box = SecretBox(cipher, nonce: actualNonce, mac: Mac(mac));
+  return Uint8List.fromList(await _aead.decrypt(box, secretKey: SecretKey(key), aad: aad ?? const <int>[]));
 }
 
 /// Derives, caches and owns every key derived from the vault key.
@@ -137,7 +145,7 @@ class VaultCrypto {
   /// Displayable fingerprint users can compare when pairing, so a QR scan can
   /// be sanity checked against the other screen.
   String get displayFingerprint {
-    final hash.Sha256 digest = hash.sha256.convert([...vaultId, ...vaultKey]);
+    final hash.Digest digest = hash.sha256.convert([...vaultId, ...vaultKey]);
     final String hex = digest.toString();
     final StringBuffer sb = StringBuffer();
     for (int i = 0; i < 16; i += 2) {
@@ -180,7 +188,7 @@ class BlobCipher {
     );
   }
 
-  Future<Uint8List> openChunk(int index, List<int> sealed) {
+  Future<Uint8List> openChunk(int index, Uint8List sealed) {
     return aeadOpen(
       key: key,
       nonce: counterNonce(index),
@@ -206,7 +214,7 @@ class SessionCipher {
     return aeadSeal(key: key, nonce: counterNonce(index), plain: plain);
   }
 
-  Future<Uint8List> open(List<int> sealed) {
+  Future<Uint8List> open(Uint8List sealed) {
     final int index = _recvCounter++;
     return aeadOpen(key: key, nonce: counterNonce(index), sealed: sealed);
   }
@@ -246,7 +254,7 @@ Future<String> fingerprintFile(File file) async {
     await raf.close();
   }
 
-  final hash.Sha256 digest = hash.sha256.convert([
+  final hash.Digest digest = hash.sha256.convert([
     ..._int64Bytes(length),
     ...buffer,
   ]);
@@ -264,35 +272,51 @@ String sha256Hex(List<int> data) => hash.sha256.convert(data).toString();
 /// Blob file format constants.
 const String blobMagic = 'TROVEBLOB1';
 
-/// Marks the on-disk ciphertext file as finished. Written last, after every
-/// chunk is fsynced, so a crash mid-transfer leaves a file that is known bad.
-const String blobFooter = 'TROVEEND1';
+/// Marks the on-disk ciphertext file as finished: `TROVEEND1` + u32 chunk
+/// count. Written last, after every chunk, so a crash mid-write leaves a file
+/// that fails loudly instead of silently truncating a photo.
+const String blobFooterMagic = 'TROVEEND1';
+const int blobFooterLength = 13;
+const String blobFooter = 'TROVEEND1\u0000\u0000\u0000\u0000';
 
 /// Read a stream of plaintext chunks out of an on-disk sealed blob.
 Stream<Uint8List> decryptBlobStream(File file, BlobCipher cipher) async* {
   final RandomAccessFile raf = await file.open();
   try {
     final Uint8List header = Uint8List(blobMagic.length);
-    await raf.setPosition(0);
-    if (await raf.readInto(header) != header.length) {
-      throw const FormatException('blob too short');
-    }
-    if (ascii.decode(header) != blobMagic) {
-      throw const FormatException('bad blob magic');
+    final int headerRead = await raf.readInto(header);
+    if (headerRead != header.length || ascii.decode(header) != blobMagic) {
+      throw const FormatException('bad blob header');
     }
     int index = 0;
     while (true) {
+      final int position = await raf.position();
       final Uint8List lenBytes = Uint8List(4);
       final int read = await raf.readInto(lenBytes);
-      if (read == 0) {
-        // Clean end of file.
-        break;
-      }
       if (read != 4) {
-        throw const FormatException('truncated chunk length');
+        throw const FormatException('blob is missing its footer (truncated?)');
+      }
+      if (ascii.decode(lenBytes, allowInvalid: true) == blobFooterMagic.substring(0, 4)) {
+        // Footer: magic + u32 chunk count + u32 byte total.
+        await raf.setPosition(position);
+        final Uint8List footer = Uint8List(blobFooter.length);
+        if (await raf.readInto(footer) != footer.length) {
+          throw const FormatException('truncated blob footer');
+        }
+        final ByteData data = ByteData.sublistView(footer);
+        final int declared = data.getUint32(blobFooterMagic.length, Endian.big);
+        if (declared != index) {
+          throw const FormatException('blob chunk count mismatch');
+        }
+        final Uint8List tail = Uint8List(4);
+        final int extra = await raf.readInto(tail);
+        if (extra != 0) {
+          throw const FormatException('trailing bytes after blob footer');
+        }
+        return;
       }
       final int len = ByteData.sublistView(lenBytes).getUint32(0, Endian.big);
-      if (len <= 0 || len > chunkSize + 4096) {
+      if (len <= 16 || len > chunkSize + 4096) {
         throw const FormatException('implausible chunk length');
       }
       final Uint8List sealed = Uint8List(len);
@@ -342,7 +366,7 @@ class BlobWriter {
       throw StateError('writer already finished');
     }
     final Uint8List sealed = await _cipher.sealChunk(_index++, plain);
-    final Uint8List lenBytes = ByteData(4)..setUint32(0, sealed.length, Endian.big);
+    final ByteData lenBytes = ByteData(4)..setUint32(0, sealed.length, Endian.big);
     await _raf.writeFrom(lenBytes.buffer.asUint8List());
     await _raf.writeFrom(sealed);
   }
@@ -352,7 +376,10 @@ class BlobWriter {
       return;
     }
     _closed = true;
-    await _raf.writeFrom(ascii.encode(blobFooter));
+    final Uint8List footer = Uint8List(blobFooter.length);
+    footer.setRange(0, blobFooterMagic.length, ascii.encode(blobFooterMagic));
+    ByteData.sublistView(footer).setUint32(blobFooterMagic.length, _index, Endian.big);
+    await _raf.writeFrom(footer);
     await _raf.flush();
     await _raf.close();
   }

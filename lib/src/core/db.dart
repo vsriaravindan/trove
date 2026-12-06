@@ -4,8 +4,6 @@ import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
-import 'hlc.dart';
-import 'ids.dart';
 import 'models.dart';
 
 /// Thrown when the vault on disk was created by a newer app version.
@@ -399,8 +397,9 @@ class VaultDb {
       ) latest ON latest.k = i.created_at || '|' || i.id
       ''');
     final Map<String, TroveItem> out = <String, TroveItem>{};
-    for (final Row row in rs) {
-      out[row['collection_id'] as String] = _itemFromRow(row);
+    final List<TroveItem> hydrated = _hydrate(rs.map(_itemFromRow).toList());
+    for (final TroveItem item in hydrated) {
+      out[item.collectionId] = item;
     }
     return out;
   }
@@ -604,6 +603,15 @@ class VaultDb {
     final ResultSet rs = _db.select(
       'SELECT * FROM items WHERE collection_id = ? AND pinned = 1 AND deleted = 0 ORDER BY created_at DESC',
       <Object?>[collectionId],
+    );
+    return _hydrate(rs.map(_itemFromRow).toList());
+  }
+
+  /// Newest items across every collection (the CLI's `trove list`).
+  List<TroveItem> recentItems({int limit = 20}) {
+    final ResultSet rs = _db.select(
+      'SELECT * FROM items WHERE deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?',
+      <Object?>[limit],
     );
     return _hydrate(rs.map(_itemFromRow).toList());
   }
@@ -931,7 +939,7 @@ class VaultDb {
     try {
       _db.execute('PRAGMA wal_checkpoint(TRUNCATE)');
     } catch (_) {}
-    _db.dispose();
+    _db.close();
     if (!_localChanges.isClosed) {
       _localChanges.close();
     }

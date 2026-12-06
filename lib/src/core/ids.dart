@@ -117,3 +117,18 @@ DateTime? uuidv7Time(String uuid) {
   }
   return DateTime.fromMillisecondsSinceEpoch(ms);
 }
+
+/// Build a UUID-shaped id from deterministic bytes (e.g. SHA-256 of a name).
+///
+/// Used for objects that must exist with the *same* id on every device before
+/// any sync happened — namely the default collection. If each device invented
+/// its own id, the first sync would show two "Notes to Self" collections.
+String uuidFromDigest(List<int> digest) {
+  final Uint8List b = Uint8List(16);
+  for (int i = 0; i < 16; i++) {
+    b[i] = digest[i];
+  }
+  b[6] = 0x80 | (b[6] & 0x0F); // version 8 (custom/derived)
+  b[8] = 0x80 | (b[8] & 0x3F); // RFC 4122 variant
+  return formatUuid(b);
+}

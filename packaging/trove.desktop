@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Name=Trove
+GenericName=Private notes and files
+Comment=Your private trove of notes, photos, files and links — synced directly between your own devices
+Exec=trove %U
+TryExec=trove
+Icon=app.trove
+Terminal=false
+Categories=Utility;Office;TextTools;
+Keywords=notes;vault;clipboard;photos;files;sync;personal;
+StartupNotify=true
+StartupWMClass=app.trove.trove
+X-GNOME-UsesNotifications=true
+Actions=Capture;NewWindow;
+
+[Desktop Action Capture]
+Name=Quick capture
+Exec=trove capture
+
+[Desktop Action NewWindow]
+Name=New window
+Exec=trove

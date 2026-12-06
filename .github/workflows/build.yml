@@ -1,0 +1,171 @@
+name: build
+
+# Builds all three apps from one codebase:
+#   * Linux   — tarball + AppImage
+#   * Windows — zip + .exe installer (built on a real Windows runner, because
+#               Flutter cannot cross-compile Windows from Linux)
+#   * Android — one universal APK (arm64 + armv7 + x86_64)
+#
+# Tagging a commit (v1.2.3) additionally attaches everything to a GitHub release.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: 3.50.2
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: System libraries for the Linux desktop build
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev
+      - run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze
+      - name: Unit and integration tests
+        run: flutter test test/unit test/integration
+
+  linux:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libsecret-1-dev zsync
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Portable tarball
+        run: |
+          cd build/linux/x64/release
+          tar -czf "$GITHUB_WORKSPACE/trove-linux-x64.tar.gz" bundle
+      - name: AppImage
+        run: |
+          set -euo pipefail
+          APPDIR="$PWD/build/linux/x64/release/Trove.AppDir"
+          mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/icons/hicolor/512x512/apps" "$APPDIR/usr/share/applications"
+          cp -r build/linux/x64/release/bundle/* "$APPDIR/usr/bin/"
+          cp assets/icon/trove-512.png "$APPDIR/trove.png"
+          cp assets/icon/trove-512.png "$APPDIR/usr/share/icons/hicolor/512x512/apps/app.trove.png"
+          cp assets/icon/trove.svg "$APPDIR/app.trove.svg"
+          cp packaging/trove.desktop "$APPDIR/trove.desktop"
+          cp packaging/trove.desktop "$APPDIR/usr/share/applications/trove.desktop"
+          ln -sf trove.png "$APPDIR/.DirIcon"
+          cat > "$APPDIR/AppRun" <<'APPRUN'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/trove" "$@"
+          APPRUN
+          chmod +x "$APPDIR/AppRun"
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "$GITHUB_WORKSPACE/trove-linux-x86_64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trove-linux-x64
+          path: |
+            trove-linux-x64.tar.gz
+            trove-linux-x86_64.AppImage
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath trove-windows-x64.zip
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows-installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trove-windows-x64
+          path: |
+            trove-windows-x64.zip
+            packaging/Output/*.exe
+
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Restore signing key (optional)
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/trove-release.jks
+          cat > android/key.properties <<PROPS
+          storePassword=${{ secrets.ANDROID_STORE_PASSWORD }}
+          keyPassword=${{ secrets.ANDROID_KEY_PASSWORD }}
+          keyAlias=${{ secrets.ANDROID_KEY_ALIAS }}
+          storeFile=trove-release.jks
+          PROPS
+      - run: flutter pub get
+      - name: Universal release APK
+        run: flutter build apk --release --target-platform android-arm,android-arm64,android-x64
+      - name: Name it after the version
+        run: cp build/app/outputs/flutter-apk/app-release.apk "trove-universal-$(date +%Y%m%d).apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trove-android
+          path: trove-universal-*.apk
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/**/*.tar.gz
+            dist/**/*.AppImage
+            dist/**/*.zip
+            dist/**/*.exe
+            dist/**/*.apk
+          generate_release_notes: true
