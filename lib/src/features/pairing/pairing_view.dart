@@ -6,6 +6,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../../app_controller.dart';
 import '../../core/pairing.dart';
 import '../../platform/native.dart';
+import 'qr_scan.dart';
 
 /// Device pairing.
 ///
@@ -63,6 +64,54 @@ class _PairingViewState extends State<PairingView> {
     }
   }
 
+
+  /// Scan a code from another device and join that vault. Destructive on
+  /// purpose-built warning: this device already has an identity, so the user has
+  /// to confirm before we replace it.
+  Future<void> _scanAndJoin() async {
+    final String? scanned = await scanPairingCode(context);
+    if (scanned == null || !mounted) {
+      return;
+    }
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Join this vault?'),
+        content: const Text(
+          'This device is already set up. Joining replaces its identity with the vault you just scanned; '
+          'items already stored here stay in the old vault file but will no longer be shown.',
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Join')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await widget.controller.joinVault(
+        deviceName: widget.controller.settings.deviceName,
+        payload: scanned,
+      );
+      if (!mounted) {
+        return;
+      }
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Joined — syncing with the other device')),
+      );
+    } catch (e) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not join: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -79,6 +128,44 @@ class _PairingViewState extends State<PairingView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
+                // Phones can also be the joining side, so offer the camera here
+                // rather than only in the first-run flow.
+                if (widget.controller.isAndroid) ...<Widget>[
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.7)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Icon(Icons.qr_code_scanner_rounded, color: scheme.primary, size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text('Joining a vault instead?', style: text.titleSmall),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Scan the code shown on the other device to bring this phone into that vault.',
+                          style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.45),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: _loading ? null : _scanAndJoin,
+                          icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                          label: const Text('Scan QR code'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                ],
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
