@@ -45,6 +45,12 @@ STATUS_WAITING = b"\x01"  # registered; waiting for a peer
 STATUS_PAIRED = b"\x02"   # peer arrived; bytes now flow both ways
 STATUS_REJECTED = b"\x00"  # bad tag / capacity
 
+# After PAIRED both sides receive one role byte, so the two ends cannot both
+# decide they are the client (which stalls the X25519 hello exchange). The relay
+# is the only party that knows which peer arrived first, so it assigns:
+ROLE_SERVER = b"\x00"  # the peer that was waiting — it accepts
+ROLE_CLIENT = b"\x01"  # the peer that arrived second — it dials
+
 DEFAULT_PORT = 45872
 TAG_WINDOW_BYTES = 64 * 1024         # bounded pre-pair buffering
 MAX_LIFETIME = 30 * 60               # seconds a pair may stay open
@@ -197,10 +203,12 @@ class Relay:
         STATS.pairs += 1
         STATS.active += 1
         try:
-            writer.write(STATUS_PAIRED)
+            # Second peer arrived: it becomes the client.
+            writer.write(STATUS_PAIRED + ROLE_CLIENT)
             await writer.drain()
             existing.paired.set()
-            existing.writer.write(STATUS_PAIRED)
+            # First peer was already waiting: it becomes the server.
+            existing.writer.write(STATUS_PAIRED + ROLE_SERVER)
             await existing.writer.drain()
         except Exception:
             STATS.active -= 1

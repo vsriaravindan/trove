@@ -204,6 +204,12 @@ class TroveController extends ChangeNotifier {
       for (final String address in parsed.addresses) _endpoint(address, parsed.port),
     }.where((String e) => e.trim().isNotEmpty && !e.startsWith(':')).toList();
     await settings.setManualPeers(peers);
+    // Adopt the vault's relay so both devices meet on the same route when the
+    // addresses in this code go stale.
+    if (parsed.relay != null) {
+      await settings.setRelayAddress(parsed.relay!);
+      await settings.setRelayTls(parsed.relayTls);
+    }
     final VaultEngine opened = await VaultEngine.open(
       root: paths.vaultRoot,
       secrets: secrets,
@@ -244,6 +250,9 @@ class TroveController extends ChangeNotifier {
         if (tailscale != null) '$tailscale:${vault.sync?.port ?? settings.listenPort}',
         ...settings.manualPeers,
       ],
+      // The route that keeps working after both devices leave this network.
+      relay: settings.relayAddress,
+      relayTls: settings.relayTls,
     );
   }
 
@@ -279,6 +288,9 @@ class TroveController extends ChangeNotifier {
         listenPort: settings.listenPort,
         manualPeers: settings.manualPeers,
         enabled: true,
+        relayEndpoint: settings.relayEndpoint,
+        relayPort: settings.relayPort,
+        relayTls: settings.relayTls,
       );
       if (Platform.isAndroid) {
         await Native.acquireMulticastLock();
@@ -334,7 +346,10 @@ class TroveController extends ChangeNotifier {
       ..enabled = settings.syncEnabled
       ..lanDiscovery = settings.lanDiscovery
       ..manualPeers = settings.manualPeers
-      ..listenPort = settings.listenPort);
+      ..listenPort = settings.listenPort
+      ..relayEndpoint = settings.relayEndpoint
+      ..relayPort = settings.relayPort
+      ..relayTls = settings.relayTls);
     if (Platform.isAndroid) {
       await _setBackgroundSync(settings.backgroundSync);
     }

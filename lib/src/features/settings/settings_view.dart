@@ -125,6 +125,28 @@ class _SettingsViewState extends State<SettingsView> {
                   subtitle: Text('${controller.engine?.sync?.port ?? controller.settings.listenPort} · TCP on this device'),
                   trailing: const Icon(Icons.info_outline_rounded, size: 18),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.cloud_outlined),
+                  title: const Text('Relay address'),
+                  subtitle: Text(
+                    controller.settings.relayAddress == null
+                        ? 'Off · add a relay to sync across different networks'
+                        : '${controller.settings.relayAddress} · forwards sealed bytes only',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _editRelayAddress,
+                ),
+                if (controller.settings.relayAddress != null)
+                  SwitchListTile(
+                    value: controller.settings.relayTls,
+                    onChanged: (bool value) async {
+                      await controller.settings.setRelayTls(value);
+                      setState(() {});
+                    },
+                    title: const Text('Use TLS for relay'),
+                    subtitle: const Text('Needed behind an HTTPS reverse proxy. Contents are sealed either way.'),
+                    secondary: const Icon(Icons.lock_outline_rounded),
+                  ),
               ],
             ),
           ),
@@ -500,6 +522,44 @@ class _SettingsViewState extends State<SettingsView> {
       await controller.settings.setManualPeers(peers);
       setState(() {});
     }
+  }
+
+  Future<void> _editRelayAddress() async {
+    final TextEditingController field = TextEditingController(text: controller.settings.relayAddress ?? '');
+    final String? value = await showDialog<String>(
+      context: context,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Relay address'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              'A relay passes already-encrypted bytes between your devices when they are not on the same network. '
+              'It cannot read anything. Leave empty to turn the relay off.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: field,
+              autofocus: true,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              decoration: const InputDecoration(hintText: 'relay.example.com:45872'),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(field.text), child: const Text('Save')),
+        ],
+      ),
+    );
+    field.dispose();
+    if (value == null) {
+      return;
+    }
+    await controller.settings.setRelayAddress(value);
+    setState(() {});
   }
 
   Future<void> _cleanOrphans() async {

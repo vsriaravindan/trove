@@ -9,7 +9,12 @@ import 'dart:typed_data';
 /// relay handshake has to read from it. So the handshake owns that listener and
 /// exposes the stream onwards — writing still goes straight to the socket.
 class RelayConnection {
-  RelayConnection._(this._sink, this._incoming, this.preloaded);
+  RelayConnection._(this._sink, this._incoming, this.preloaded, this.isClient);
+
+  /// True when the relay made this side the client (second to arrive), false
+  /// when it made this side the server (was waiting). Pass the inverse of this
+  /// to `SecureChannel.overSocket(asClient: ...)`.
+  final bool isClient;
 
   final Socket _sink;
   final Stream<List<int>> _incoming;
@@ -55,6 +60,12 @@ class RelayClient {
   static const int statusRejected = 0x00;
   static const int statusWaiting = 0x01;
   static const int statusPaired = 0x02;
+
+  /// Role the relay assigns: the peer that was waiting accepts (server), the
+  /// peer that arrived second dials (client). The relay is the only side that
+  /// knows the order, so both ends cannot disagree.
+  static const int roleServer = 0x00;
+  static const int roleClient = 0x01;
 
   /// Opens a relayed connection, blocking until another device of the same vault
   /// joins the tag.
@@ -110,7 +121,11 @@ class RelayClient {
               'relay did not pair us (status 0x${second.toRadixString(16)})');
         }
       }
-      return handshake.finish(socket);
+      final int role = await handshake.byte();
+      if (role != roleClient && role != roleServer) {
+        throw RelayException('relay sent no role byte (got 0x${role.toRadixString(16)})');
+      }
+      return handshake.finish(socket, isClient: role == roleClient);
     } catch (_) {
       handshake.abandon();
       socket.destroy();
@@ -203,9 +218,9 @@ class _Handshake {
   /// Hand over the live stream. Any bytes received beyond the status reads are
   /// already queued on the controller, and [RelayConnection.preloaded] carries
   /// the ones still sitting in the handshake buffer.
-  RelayConnection finish(Socket socket) {
+  RelayConnection finish(Socket socket, {required bool isClient}) {
     final Uint8List leftover = _pending.takeBytes();
-    return RelayConnection._(socket, _controller.stream, leftover);
+    return RelayConnection._(socket, _controller.stream, leftover, isClient);
   }
 
   void abandon() {

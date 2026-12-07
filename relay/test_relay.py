@@ -37,6 +37,11 @@ async def register(reader, writer, tag: bytes) -> bytes:
     return await asyncio.wait_for(reader.readexactly(1), timeout=5)
 
 
+async def read_role(reader) -> bytes:
+    """Read the extra role byte the relay appends to PAIRED."""
+    return await asyncio.wait_for(reader.readexactly(1), timeout=5)
+
+
 def ok(cond: bool, label: str) -> bool:
     print(("PASS  " if cond else "FAIL  ") + label)
     return cond
@@ -61,6 +66,10 @@ async def main() -> int:
     # be consumed before payload, otherwise it is read as part of the data.
     st_a2 = await asyncio.wait_for(a[0].readexactly(1), timeout=5)
     results.append(ok(st_a2 == R.STATUS_PAIRED, "first peer also receives PAIRED"))
+    role_a = await read_role(a[0])
+    role_b = await read_role(b[0])
+    results.append(ok(role_a == R.ROLE_SERVER and role_b == R.ROLE_CLIENT,
+                      "relay assigns opposite roles (first=server, second=client)"))
     await asyncio.sleep(0.2)
 
     msg_a_to_b = b"hello-from-A-" * 100

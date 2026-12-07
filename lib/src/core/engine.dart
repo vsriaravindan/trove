@@ -589,6 +589,10 @@ class VaultEngine {
     int listenPort = 0,
     List<String> manualPeers = const <String>[],
     bool enabled = true,
+    String? relayEndpoint,
+    int relayPort = 45872,
+    bool relayEnabled = true,
+    bool relayTls = false,
   }) async {
     final SyncManager manager = _sync ??= SyncManager(
       db: db,
@@ -602,6 +606,10 @@ class VaultEngine {
         lanDiscovery: lanDiscovery,
         listenPort: listenPort == 0 ? _defaultPort : listenPort,
         manualPeers: manualPeers,
+        relayEndpoint: relayEndpoint,
+        relayPort: relayPort,
+        relayEnabled: relayEnabled,
+        relayTls: relayTls,
       ),
       onItemsApplied: (List<TroveItem> _) => _emit(),
       onRemoteHlc: observeRemote,

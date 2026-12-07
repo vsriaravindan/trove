@@ -22,6 +22,8 @@ class PairingPayload {
     required this.port,
     required this.addresses,
     required this.expiresAt,
+    this.relay,
+    this.relayTls = false,
   });
 
   final String vaultId;
@@ -30,6 +32,17 @@ class PairingPayload {
   final int port;
   final List<String> addresses;
   final DateTime expiresAt;
+
+  /// Optional `host:port` of a blind relay this vault can be reached through.
+  ///
+  /// Addresses die the moment either device changes network; a relay does not.
+  /// The relay only forwards opaque bytes, so this field is a route hint and
+  /// never a trust decision. Null means "this vault has no relay".
+  final String? relay;
+
+  /// Whether the relay above is reached over TLS. A hint only: the payload is
+  /// sealed above the transport, so this changes privacy of metadata, not data.
+  final bool relayTls;
 
   static const String prefix = 'TROVE1:';
   static const Duration lifetime = Duration(minutes: 15);
@@ -45,6 +58,10 @@ class PairingPayload {
       'p': port,
       'a': addresses,
       'e': expiresAt.millisecondsSinceEpoch,
+      // Still `v: 1`: an older build ignores unknown keys, so adding a route
+      // hint must not force a version bump that would reject the code.
+      if (relay != null && relay!.trim().isNotEmpty) 'r': relay!,
+      if (relayTls) 'rt': true,
     };
     return '$prefix${base64UrlNoPad(utf8.encode(jsonEncode(json)))}';
   }
@@ -84,6 +101,9 @@ class PairingPayload {
       final List<String> addresses = <String>[
         for (final Object? entry in (decoded['a'] as List<dynamic>? ?? const <dynamic>[])) '$entry',
       ];
+      // Absent in v1 codes produced before the relay existed; that must keep
+      // working, so a missing/invalid `r` simply means "no relay".
+      final String? relay = _validRelay(decoded['r']);
       return PairingPayload(
         vaultId: vaultId,
         vaultKey: vaultKey,
@@ -91,18 +111,50 @@ class PairingPayload {
         port: (decoded['p'] as num?)?.toInt() ?? 45872,
         addresses: addresses,
         expiresAt: DateTime.fromMillisecondsSinceEpoch(expires),
+        relay: relay,
+        relayTls: relay != null && decoded['rt'] == true,
       );
     } catch (_) {
       return null;
     }
   }
 
+  /// Accept only a plain `host` or `host:port`. A relay hint arrives inside a
+  /// code the user pasted, so it is untrusted input: refuse schemes, paths and
+  /// anything with whitespace rather than handing it to a socket.
+  static String? _validRelay(Object? raw) {
+    if (raw is! String) {
+      return null;
+    }
+    final String value = raw.trim();
+    if (value.isEmpty || value.length > 255) {
+      return null;
+    }
+    if (value.contains(RegExp(r'[\s/@?#]'))) {
+      return null;
+    }
+    final int colon = value.lastIndexOf(':');
+    if (colon > 0 && colon < value.length - 1) {
+      final int? port = int.tryParse(value.substring(colon + 1));
+      if (port == null || port <= 0 || port > 65535) {
+        return null;
+      }
+    } else if (colon == value.length - 1) {
+      // Trailing colon with no port.
+      return null;
+    }
+    return value;
+  }
+
   /// Build a fresh code for this device, including every address another
-  /// device could plausibly dial.
+  /// device could plausibly dial and, when configured, the relay in front of
+  /// this vault.
   static Future<PairingPayload> build({
     required VaultIdentity identity,
     required int port,
     List<String> extraAddresses = const <String>[],
+    String? relay,
+    bool relayTls = false,
   }) async {
     final List<String> addresses = <String>[];
     for (final String extra in extraAddresses) {
@@ -132,6 +184,8 @@ class PairingPayload {
       port: port,
       addresses: addresses,
       expiresAt: DateTime.now().add(lifetime),
+      relay: _validRelay(relay),
+      relayTls: relayTls,
     );
   }
 }

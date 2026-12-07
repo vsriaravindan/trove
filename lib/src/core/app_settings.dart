@@ -101,6 +101,52 @@ class AppSettings {
   List<String> get manualPeers => (_get<List<dynamic>>('manualPeers') ?? const <dynamic>[]).map((Object? e) => '$e').toList();
   Future<void> setManualPeers(List<String> value) => _set('manualPeers', value);
 
+  /// Relay host. Empty means no relay: sync stays LAN/Tailscale only.
+  String get relayEndpoint => (_get<String>('relayEndpoint') ?? '').trim();
+  int get relayPort => _get<int>('relayPort') ?? 45872;
+  bool get relayTls => _get<bool>('relayTls') ?? false;
+
+  /// `host:port` for the relay, or null when relay use is off.
+  String? get relayAddress {
+    final String host = relayEndpoint;
+    if (host.isEmpty) {
+      return null;
+    }
+    return host.contains(':') ? host : '$host:$relayPort';
+  }
+
+  /// Accept what a user actually types: `relay.example.com`,
+  /// `relay.example.com:45872`, or a pasted `https://relay.example.com/`.
+  /// An empty string turns the relay off.
+  Future<void> setRelayAddress(String raw) async {
+    final String trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      _data.remove('relayEndpoint');
+      _data.remove('relayPort');
+      await save();
+      return;
+    }
+    String value = trimmed.replaceFirst(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://'), '');
+    value = value.split('/').first.trim();
+    int port = relayPort;
+    final int colon = value.lastIndexOf(':');
+    if (colon > 0 && colon < value.length - 1) {
+      final int? parsed = int.tryParse(value.substring(colon + 1));
+      if (parsed != null && parsed > 0 && parsed < 65536) {
+        port = parsed;
+        value = value.substring(0, colon);
+      }
+    }
+    if (value.isEmpty) {
+      return;
+    }
+    _data['relayEndpoint'] = value;
+    _data['relayPort'] = port;
+    await save();
+  }
+
+  Future<void> setRelayTls(bool value) => _set('relayTls', value);
+
   // --- capture / desktop ------------------------------------------------------
 
   String? get lastCollectionId => _get<String>('lastCollectionId');

@@ -8,6 +8,7 @@ import 'package:cryptography/cryptography.dart';
 import '../core/crypto.dart';
 import '../core/ids.dart';
 import 'protocol.dart';
+import 'relay_client.dart';
 
 /// Buffered reader over a socket stream with exact-byte pulls.
 ///
@@ -96,6 +97,130 @@ class ByteQueue {
   }
 }
 
+/// The part of a `Socket` that [SecureChannel] actually needs.
+///
+/// Direct connections wrap the socket. A relayed connection has no socket of
+/// its own — the relay client hands back a separate reader and writer — so the
+/// channel talks to this interface and the handshake stays identical either way.
+abstract class ChannelTransport extends Stream<List<int>> {
+  void add(List<int> data);
+  Future<void> flush();
+  void destroy();
+  String? get remoteHost;
+}
+
+/// A plain TCP socket, dialled or accepted directly.
+class SocketTransport extends ChannelTransport {
+  SocketTransport(this.socket);
+
+  final Socket socket;
+
+  @override
+  void add(List<int> data) => socket.add(data);
+
+  @override
+  Future<void> flush() => socket.flush();
+
+  @override
+  void destroy() {
+    try {
+      socket.destroy();
+    } catch (_) {}
+  }
+
+  @override
+  String? get remoteHost {
+    try {
+      return socket.remoteAddress.address;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      socket.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+}
+
+/// Presents a [RelayConnection] to [SecureChannel] as one duplex transport.
+///
+/// The relay client separates reading from writing because the socket's single
+/// subscription belongs to its handshake reader. This joins them back into the
+/// shape the channel expects.
+///
+/// Bytes are pulled into a buffering controller the moment this is constructed.
+/// That is deliberate: [RelayConnection.incoming] is a broadcast stream, so
+/// anything that arrived between the relay's status byte and the handshake
+/// starting would be dropped if we waited for a listener. A non-broadcast
+/// controller holds those bytes until [ByteQueue] subscribes.
+class RelayTransport extends ChannelTransport {
+  RelayTransport(this._connection) {
+    if (_connection.preloaded.isNotEmpty) {
+      _buffer.add(_connection.preloaded);
+    }
+    _subscription = _connection.incoming.listen(
+      _buffer.add,
+      onError: _buffer.addError,
+      onDone: _closeBuffer,
+    );
+  }
+
+  final RelayConnection _connection;
+  final StreamController<List<int>> _buffer = StreamController<List<int>>();
+  late final StreamSubscription<List<int>> _subscription;
+  bool _destroyed = false;
+
+  void _closeBuffer() {
+    if (!_buffer.isClosed) {
+      _buffer.close();
+    }
+  }
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      _buffer.stream.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+
+  @override
+  void add(List<int> data) {
+    if (!_destroyed) {
+      _connection.add(data);
+    }
+  }
+
+  @override
+  Future<void> flush() => _destroyed ? Future<void>.value() : _connection.flush();
+
+  @override
+  void destroy() {
+    if (_destroyed) {
+      return;
+    }
+    _destroyed = true;
+    _subscription.cancel();
+    _closeBuffer();
+    _connection.destroy();
+  }
+
+  @override
+  String? get remoteHost {
+    try {
+      return _connection.remoteHost;
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// An authenticated, encrypted connection to one peer.
 ///
 /// Handshake (2 round trips):
@@ -116,7 +241,7 @@ class ByteQueue {
 class SecureChannel {
   SecureChannel._(this._socket, this._queue, this._send, this._receive, this.remote);
 
-  final Socket _socket;
+  final ChannelTransport _socket;
   final ByteQueue _queue;
   final SessionCipher _send;
   final SessionCipher _receive;
@@ -125,13 +250,7 @@ class SecureChannel {
   final RemoteHello remote;
 
   /// Address the peer connected from, so we can dial it back next time.
-  String? get remoteHost {
-    try {
-      return _socket.remoteAddress.address;
-    } catch (_) {
-      return null;
-    }
-  }
+  String? get remoteHost => _socket.remoteHost;
 
   final Completer<void> _closed = Completer<void>();
   Future<void> _sendChain = Future<void>.value();
@@ -144,19 +263,47 @@ class SecureChannel {
     required LocalHello me,
     Duration timeout = const Duration(seconds: 6),
   }) async {
+    // The socket's lifetime belongs to SocketTransport, which destroys it.
+    // ignore: close_sinks
     final Socket socket = await Socket.connect(host, port, timeout: timeout);
     socket.setOption(SocketOption.tcpNoDelay, true);
-    final ByteQueue queue = ByteQueue(socket);
+    return overSocket(
+      transport: SocketTransport(socket),
+      crypto: crypto,
+      me: me,
+      asClient: true,
+      timeout: timeout + const Duration(seconds: 4),
+    );
+  }
+
+  /// Run the handshake over a socket somebody else already opened.
+  ///
+  /// A relayed connection has no client and no server — the relay pairs two
+  /// equal peers — so the role has to be decided outside the transport and
+  /// agreed by both ends. Callers pass [asClient] from a rule both devices
+  /// evaluate identically (smaller device id is the client). The handshake is
+  /// unchanged and still runs end to end; the relay only moves the bytes.
+  static Future<SecureChannel> overSocket({
+    required ChannelTransport transport,
+    required VaultCrypto crypto,
+    required LocalHello me,
+    required bool asClient,
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final ByteQueue queue = ByteQueue(transport);
     try {
-      return await _asClient(socket, queue, crypto, me).timeout(
-        timeout + const Duration(seconds: 4),
+      final Future<SecureChannel> handshake = asClient
+          ? _asClient(transport, queue, crypto, me)
+          : _asServer(transport, queue, crypto, me);
+      return await handshake.timeout(
+        timeout,
         onTimeout: () {
-          socket.destroy();
+          transport.destroy();
           throw HandshakeException('handshake timed out');
         },
       );
     } catch (e) {
-      socket.destroy();
+      transport.destroy();
       await queue.cancel();
       rethrow;
     }
@@ -169,23 +316,16 @@ class SecureChannel {
     Duration timeout = const Duration(seconds: 10),
   }) async {
     socket.setOption(SocketOption.tcpNoDelay, true);
-    final ByteQueue queue = ByteQueue(socket);
-    try {
-      return await _asServer(socket, queue, crypto, me).timeout(
-        timeout,
-        onTimeout: () {
-          socket.destroy();
-          throw HandshakeException('handshake timed out');
-        },
-      );
-    } catch (e) {
-      socket.destroy();
-      await queue.cancel();
-      rethrow;
-    }
+    return overSocket(
+      transport: SocketTransport(socket),
+      crypto: crypto,
+      me: me,
+      asClient: false,
+      timeout: timeout,
+    );
   }
 
-  static Future<SecureChannel> _asClient(Socket socket, ByteQueue queue, VaultCrypto crypto, LocalHello me) async {
+  static Future<SecureChannel> _asClient(ChannelTransport socket, ByteQueue queue, VaultCrypto crypto, LocalHello me) async {
     final X25519 x25519 = X25519();
     final SimpleKeyPair keyPair = await x25519.newKeyPair();
     final SimplePublicKey publicKey = await keyPair.extractPublicKey();
@@ -230,7 +370,7 @@ class SecureChannel {
     );
   }
 
-  static Future<SecureChannel> _asServer(Socket socket, ByteQueue queue, VaultCrypto crypto, LocalHello me) async {
+  static Future<SecureChannel> _asServer(ChannelTransport socket, ByteQueue queue, VaultCrypto crypto, LocalHello me) async {
     final SyncFrame hello = await _readPlain(queue);
     if (hello.type != FrameType.hello) {
       throw HandshakeException('expected HELLO, got ${hello.type}');
@@ -354,7 +494,7 @@ class SecureChannel {
     return _parseHello(frame.asJson(), expectedTag: expectedTag, selfId: selfId);
   }
 
-  static Future<void> _writePlain(Socket socket, int type, Map<String, dynamic> body) async {
+  static Future<void> _writePlain(ChannelTransport socket, int type, Map<String, dynamic> body) async {
     final Uint8List payload = jsonPayload(body);
     final Uint8List header = Uint8List(4);
     ByteData.sublistView(header).setUint32(0, payload.length + 1, Endian.big);
