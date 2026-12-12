@@ -22,7 +22,7 @@ Deliberate design constraints — do not "improve" these without a decision:
 | **One user, no accounts** | There is nobody to share with. No auth system, no user table. |
 | **No server, no cloud** | The vault lives on the user's devices. There is no backend to operate, pay for or trust. |
 | **Reads never touch the network** | The whole point is that opening the app is instant. A local SQLite read is the entire hot path. |
-| **Sync is device→device, both directions, no relay** | Consequence: both devices must be reachable at the same time. That is accepted, not a bug. |
+| **Sync is device→device; a *blind* relay only bridges NATs** | Same-network sync uses encrypted UDP beacons + direct dial and never touches the relay. Across networks the relay forwards bytes it cannot read (`relay/`). Still no store-and-forward: **both devices must be online at once.** |
 | **Message text is plaintext at rest** | Sync is encrypted; storage relies on full-disk encryption. See docs/SECURITY.md — do not claim otherwise. |
 
 Platforms are not equal: **Windows cannot be cross-compiled from Linux**, and Android
@@ -90,8 +90,11 @@ lib/src/sync/                  network layer
   protocol.dart                frame types, ports, LocalHello/RemoteHello, limits
   channel.dart                 SecureChannel: handshake + sealed framed transport
   session.dart                 SyncSession: STATE exchange, batching, blob transfer
-  manager.dart                 SyncManager: listener, dialer, dedupe, backoff, status
+  manager.dart                 SyncManager: listener, dialer, dedupe, backoff, status,
+                               chooses direct dial vs relay per peer
   discovery.dart               encrypted UDP beacons on 45871, subnet broadcasts
+  relay_client.dart            RelayClient: preamble + pairing handshake with the
+                               blind relay, returns a transparent socket
 lib/src/features/              screens; each ~150-750 lines
   onboarding/  collections/  chat/  viewer/  search/  settings/  pairing/  capture/
   shell.dart                   adaptive shell: 2-pane ≥860px, one pane below; PopScope
@@ -100,9 +103,14 @@ lib/src/platform/              native.dart (MethodChannel app.trove/native),
                                desktop_ipc.dart (single instance + show/capture/sync)
 bin/trove.dart                 CLI: init, add, capture, show, sync, list, search, device
 android/app/src/main/kotlin/   MainActivity.kt (share intake, voice), SyncService.kt (FGS)
-test/unit/                     crypto, HLC, db, media, settings
-test/integration/              two real engines over loopback TCP — the important tests
+test/unit/                     crypto, HLC, db, media, settings, relay pairing/tags
+test/integration/              two real engines over loopback TCP — the important tests;
+                               relay_client_test (preamble/status) and
+                               relay_convergence_test (two devices through the relay)
 test/visual/                   golden layout tests (Ahem font: layout only, not type)
+relay/                         standalone blind relay (Python, stdlib only)
+  relay.py                     pairs two clients by vault tag, then copies bytes
+  test_relay.py                8 checks: pairing, transparency, isolation, capacity
 tool/seed_demo.dart            dev helper to fill a demo vault
 packaging/                     .desktop, Inno Setup .iss, install-linux.sh
 .github/workflows/build.yml    test → linux → windows → android → release on tag
@@ -152,6 +160,23 @@ neither device name nor existence to non-members. Beacons go to `255.255.255.255
 **and** every interface's `/24` broadcast (a laptop on Wi-Fi + USB tether is on two
 networks at once; the limited broadcast only leaves through one).
 
+### Blind relay (cross-network only)
+
+`relay/relay.py` is a dumb forwarder: it pairs two TCP clients that sent the same
+tag, then copies bytes in both directions and parses nothing. It holds no key, so it
+sees ciphertext only — the X25519 + ChaCha20-Poly1305 session sits *above* it.
+
+Preamble, sent before anything else:
+`[u8 'T'][u8 proto=1][u16 tagLen BE][tag]`, where tag = `crypto.publicTag`
+(first 4 bytes of the vault id as hex). One status byte comes back:
+`0x00` rejected *(bad tag / at capacity)*, `0x01` registered-waiting, `0x02` paired
+*(now transparent)*. First client to arrive is the "server" role, so the existing
+handshake still decides who is who.
+
+Relay settings live in `settings.json`: `relayEndpoint`, `relayPort` (default 45872),
+`relayTls`, `relayEnabled`. Empty endpoint = relay off, LAN/Tailscale only.
+The app works fine with the relay down; only cross-network peers are affected.
+
 ---
 
 ## 6. Platform specifics worth knowing before you touch them
@@ -173,6 +198,10 @@ networks at once; the limited broadcast only leaves through one).
 - **Flutter version.** The project targets Flutter **3.50.x** / Dart 3.14, where
   Material comes from **`package:material_ui/material_ui.dart`** (the canonical
   import). `package:flutter/material.dart` is deprecated after 3.47.
+- **The relay is a server, and that trade-off is real.** It is an availability
+  dependency for cross-network sync only. Keep TLS in front of it in production
+  (`relayTls: true`) for metadata hygiene, not for payload secrecy. Default tag
+  grouping means the relay learns *that* two devices synced, never what.
 - **sqlite3** uses Dart **native assets / build hooks** (`sqlite3` 3.9+, FTS5 enabled).
   `sqlite3_flutter_libs` is EOL and must not come back. Because of build hooks,
   `dart compile exe` is unsupported — use `dart build cli`.
@@ -190,7 +219,7 @@ source ~/dev/toolchain/env.sh    # JAVA_HOME, ANDROID_HOME, PUB_CACHE, GRADLE_US
 ```bash
 flutter pub get
 flutter analyze --no-fatal-infos            # 50+ info-level lints are expected; 0 warnings/errors
-flutter test test/unit test/integration      # 24 tests — must stay green
+flutter test test/unit test/integration      # unit + integration (incl. relay) — must stay green
 flutter build linux --release                # app bundle
 dart build cli                               # CLI bundle (build/cli/linux_x64/bundle/bin/trove)
 bash packaging/install-linux.sh              # install to ~/.local (GUI + CLI + .desktop)
@@ -208,6 +237,14 @@ CI is the supported path for Windows and for release artifacts:
 ```bash
 gh workflow run build.yml          # or just push to main
 git tag -a v1.0.3 -m "…" && git push origin v1.0.3   # additionally publishes a Release
+```
+
+Relay (Python 3, stdlib only — no dependencies):
+
+```bash
+python3 relay/test_relay.py                                  # 8 relay checks
+python3 relay/relay.py --port 45872 --stats-port 8099         # run it locally
+python3 relay/relay.py --port 45872 --max-pairs 512 --max-lifetime 1800
 ```
 
 The Android job publishes `SHA256SUMS-android.txt`; a release carries the checksum file
@@ -244,28 +281,31 @@ too, because truncated downloads over slow links fail with "package appears to b
 
 ## 9. Current state and known gaps
 
-Shipped: v1.0.2 (Linux, Windows, universal + per-ABI APKs) via GitHub Releases;
-CI builds all three on every push and publishes on tags.
+Shipped: **v1.0.3** — Linux, Windows, universal + per-ABI APKs, plus the blind relay.
+CI builds all three platforms on every push and publishes a Release on a `v*` tag.
 
 Known limitations, in rough priority order:
 
-1. **Both devices must be reachable simultaneously.** No relay, no store-and-forward.
-   Different networks (phone on mobile data, laptop on home Wi-Fi) cannot connect
-   unless both join the same Tailscale network (docs/TAILSCALE.md).
-2. **IPv6 is not wired up yet.** The listener binds `InternetAddress.anyIPv4` only, the
+1. **Store-and-forward does not exist.** The relay forwards live traffic only, so both
+   devices must still be online at the same time. Adding a mailbox changes the schema
+   and the threat model — treat it as a separate project, not a tweak.
+2. **The relay is a single point of failure for cross-network sync.** If it is down,
+   same-network sync still works (discovery + direct dial do not use it), but mobile
+   data ↔ home Wi-Fi does not.
+3. **IPv6 is not wired up yet.** The listener binds `InternetAddress.anyIPv4` only, the
    pairing payload enumerates IPv4 only, and `_Candidate.parse` splits on the last `:`
-   which breaks `[v6]:port`. Since IPv6 has no NAT this is the most promising route to
-   "works on any network" without a server — see issue notes below.
-3. **No device revocation.** Deleting a peer row stops the UI from showing it, but the
+   which breaks `[v6]:port`. IPv6 has no NAT, so wiring it could remove the relay
+   dependency for many networks — the most promising remaining win.
+4. **No device revocation.** Deleting a peer row stops the UI from showing it, but the
    peer still holds the vault key.
-4. **Desktop has no in-app video playback** (opens the file in the system player).
-5. **Builds are unsigned.** APKs use the debug key; Windows/Linux are unsigned.
-6. **Golden tests render Ahem blocks**, so they verify layout only, never typography.
+5. **Desktop has no in-app video playback** (opens the file in the system player).
+6. **Builds are unsigned.** APKs use the debug key; Windows/Linux are unsigned.
+7. **Golden tests render Ahem blocks**, so they verify layout only, never typography.
 
-Roadmap sketch for the any-network problem (not implemented): dual-stack listener,
-advertise IPv6 in the pairing payload, bracketed-endpoint parsing, exchange fresh
-endpoints over any live session, simultaneous-open (hole-punch) attempt when a direct
-dial fails, and only then a relay.
+Roadmap sketch for the remaining any-network work (not implemented): dual-stack
+listener, advertise IPv6 in the pairing payload, bracketed-endpoint parsing, exchange
+fresh endpoints over any live session, and a simultaneous-open (hole-punch) attempt
+before falling back to the relay.
 
 ---
 
