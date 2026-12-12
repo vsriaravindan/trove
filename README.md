@@ -207,6 +207,7 @@ Override the location with `TROVE_HOME=/some/path` (useful for a portable instal
 
 ## Documentation
 
+* [AGENTS.md](AGENTS.md) — **for AI agents and new maintainers**: what the project is, a map of every file, the invariants that must not be broken, and the traps already paid for (start here before changing sync, storage or boot)
 * [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — how the sync protocol, clocks and storage fit together
 * [docs/SECURITY.md](docs/SECURITY.md) — threat model, what is and is not encrypted
 * [docs/TAILSCALE.md](docs/TAILSCALE.md) — connecting devices that are not on the same network
